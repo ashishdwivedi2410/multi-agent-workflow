@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (compile check)
+        run: python -m py_compile src/*.py src/agents/*.py main.py
+
+      - name: Run tests
+        env:
+          # Offline tests never call the real API; this satisfies the
+          # startup check in src/llm.py so imports succeed in CI.
+          ANTHROPIC_API_KEY: sk-test-placeholder-for-ci
+        run: pytest tests/ -v

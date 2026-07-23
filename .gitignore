@@ -1,0 +1,22 @@
+# Environment / secrets
+.env
+*.pem
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+.venv/
+venv/
+
+# AWS SAM build artifacts
+.aws-sam/
+samconfig.toml
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

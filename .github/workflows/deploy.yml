@@ -1,0 +1,72 @@
+name: Deploy to AWS
+
+# Runs after CI succeeds on main. Builds the Lambda container image,
+# pushes it to ECR, and deploys the stack via AWS SAM.
+#
+# Required GitHub repo secrets:
+#   AWS_ROLE_TO_ASSUME   - IAM role ARN configured for GitHub OIDC (no long-lived AWS keys needed)
+#   AWS_REGION           - e.g. us-east-1
+#   ECR_REPOSITORY       - e.g. multi-agent-ticket-resolver
+#   ANTHROPIC_API_KEY     - stored in Secrets Manager, passed through as a SAM parameter on first deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch: {}   # allow manual trigger from the Actions tab
+
+permissions:
+  id-token: write   # required for OIDC -> AWS auth
+  contents: read
+
+jobs:
+  deploy:
+    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Set up AWS SAM CLI
+        uses: aws-actions/setup-sam@v2
+
+      - name: Log in to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Lambda container image
+        env:
+          ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" .
+          docker tag "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+
+      - name: Deploy with SAM
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          sam deploy \
+            --stack-name multi-agent-ticket-resolver \
+            --image-repository "${{ steps.ecr-login.outputs.registry }}/${{ secrets.ECR_REPOSITORY }}" \
+            --capabilities CAPABILITY_IAM \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "AnthropicApiKey=${ANTHROPIC_API_KEY}"
+
+      - name: Print API URL
+        run: |
+          aws cloudformation describe-stacks \
+            --stack-name multi-agent-ticket-resolver \
+            --query "Stacks[0].Outputs" --output table

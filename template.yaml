@@ -1,0 +1,65 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Multi-Agent Customer Support Resolver — LangGraph + Anthropic API,
+  deployed as a containerized Lambda function behind API Gateway.
+
+Parameters:
+  AnthropicApiKey:
+    Type: String
+    NoEcho: true
+    Description: Anthropic API key, stored in Secrets Manager (do not commit real value)
+  AnthropicModel:
+    Type: String
+    Default: claude-sonnet-4-6
+
+Globals:
+  Function:
+    Timeout: 60
+    MemorySize: 512
+    Architectures:
+      - x86_64
+
+Resources:
+  AnthropicApiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "${AWS::StackName}-anthropic-api-key"
+      SecretString: !Ref AnthropicApiKey
+
+  TicketResolverFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-ticket-resolver"
+      PackageType: Image
+      Handler: src.api.handler
+      Environment:
+        Variables:
+          ANTHROPIC_MODEL: !Ref AnthropicModel
+          ANTHROPIC_API_KEY_SECRET_ARN: !Ref AnthropicApiKeySecret
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref AnthropicApiKeySecret
+      Events:
+        HealthCheck:
+          Type: Api
+          Properties:
+            Path: /health
+            Method: get
+        Resolve:
+          Type: Api
+          Properties:
+            Path: /resolve
+            Method: post
+    Metadata:
+      DockerTag: latest
+      DockerContext: .
+      Dockerfile: Dockerfile
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the deployed API
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+  ResolveEndpoint:
+    Description: POST endpoint to resolve a support ticket
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/resolve"
